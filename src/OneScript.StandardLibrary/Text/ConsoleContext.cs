@@ -11,6 +11,7 @@ using OneScript.Contexts;
 using OneScript.Exceptions;
 using OneScript.Execution;
 using OneScript.StandardLibrary.Binary;
+using OneScript.Types;
 using OneScript.Values;
 using ScriptEngine.Machine;
 using ScriptEngine.Machine.Contexts;
@@ -86,6 +87,40 @@ namespace OneScript.StandardLibrary.Text
         {
             var kki = Console.ReadKey(true);
             return (int)kki.Key;
+        }
+
+        /// <summary>
+        /// Читает нажатие клавиши и возвращает подробное описание нажатия.
+        /// В отличие от <see cref="ReadKey"/>, возвращает не только код клавиши, но и введённый символ
+        /// (в том числе кириллический), а также состояние модификаторов.
+        /// Символ не выводится в консоль (чтение выполняется без эха).
+        /// </summary>
+        /// <returns>
+        /// Объект <see cref="ConsoleKeyPress"/> со свойствами:
+        /// <list type="bullet">
+        /// <item><description><c>КодКнопки</c> — код клавиши (значение перечисления <see cref="ConsoleKey"/>),
+        /// совпадает с результатом <see cref="ReadKey"/>;</description></item>
+        /// <item><description><c>Символ</c> — введённый символ; пустая строка для служебных клавиш
+        /// и управляющих сочетаний;</description></item>
+        /// <item><description><c>Shift</c>, <c>Alt</c>, <c>Control</c> — булевы признаки удержанных
+        /// модификаторов.</description></item>
+        /// </list>
+        /// </returns>
+        /// <remarks>
+        /// Возможности платформы различаются:
+        /// <list type="bullet">
+        /// <item><description>в Windows код клавиши и состояние модификаторов определяются
+        /// для любых нажатий;</description></item>
+        /// <item><description>в Unix-подобных системах .NET распознаёт клавиши и модификаторы только для известных
+        /// символов и управляющих последовательностей. Для символов за пределами ASCII (в том числе кириллицы)
+        /// <c>КодКнопки</c> может быть равен 0, а <c>Shift</c> для заглавной кириллической буквы может не определиться
+        /// (при этом сам символ всегда возвращается в поле <c>Символ</c>).</description></item>
+        /// </list>
+        /// </remarks>
+        [ContextMethod("ПрочитатьНажатие", "ReadKeyPress")]
+        public ConsoleKeyPress ReadKeyPress()
+        {
+            return new ConsoleKeyPress(Console.ReadKey(true));
         }
 
         [ContextMethod("Очистить", "Clear")]
@@ -181,7 +216,7 @@ namespace OneScript.StandardLibrary.Text
             }
             set 
             {
-                Console.OutputEncoding = TextEncodingEnum.GetEncoding(value);                
+                ConsoleWriterRouter.SetOutputEncoding(TextEncodingEnum.GetEncoding(value));
             }
         }
 
@@ -229,34 +264,61 @@ namespace OneScript.StandardLibrary.Text
         }
 
         /// <summary>
-        /// Глобально переопределяет стандартный вывод и направляет в другой поток
+        /// Переопределяет стандартный вывод и направляет в другой поток.
+        /// Действует в текущем потоке выполнения и в фоновых заданиях, запущенных из него после вызова.
         /// </summary>
-        /// <param name="target">Поток назначения</param>
+        /// <param name="target">Поток назначения. Неопределено - вернуть стандартный вывод</param>
         [ContextMethod("УстановитьПотокВывода", "SetOutput")]
         public void SetOutput(IValue target)
         {
-            if (!(target.AsObject() is IStreamWrapper stream))
-                throw RuntimeException.InvalidArgumentType(nameof(target));
-            
-            var writer = new StreamWriter(stream.GetUnderlyingStream(), Console.OutputEncoding)
-            {
-                AutoFlush = true,
-            };
-            Console.SetOut(writer);
+            ConsoleWriterRouter.SetOut(CreateWriter(target), target);
         }
-        
+
         /// <summary>
-        /// Глобально переопределяет стандартный поток ошибок и направляет в другой поток
+        /// Возвращает поток, в который перенаправлен стандартный вывод текущего потока выполнения,
+        /// в том числе унаследованный фоновым заданием от запустившего его кода.
         /// </summary>
-        /// <param name="target">Поток назначения</param>
+        /// <returns>Поток, Неопределено - вывод не перенаправлен</returns>
+        [ContextMethod("ПолучитьПотокВывода", "GetOutput")]
+        public IValue GetOutput()
+        {
+            return ConsoleWriterRouter.GetOutSource() ?? BslUndefinedValue.Instance;
+        }
+
+        /// <summary>
+        /// Переопределяет стандартный поток ошибок и направляет в другой поток.
+        /// Действует в текущем потоке выполнения и в фоновых заданиях, запущенных из него после вызова.
+        /// </summary>
+        /// <param name="target">Поток назначения. Неопределено - вернуть стандартный поток ошибок</param>
         [ContextMethod("УстановитьПотокОшибок", "SetError")]
         public void SetError(IValue target)
         {
+            ConsoleWriterRouter.SetError(CreateWriter(target), target);
+        }
+
+        /// <summary>
+        /// Возвращает поток, в который перенаправлен поток ошибок текущего потока выполнения,
+        /// в том числе унаследованный фоновым заданием от запустившего его кода.
+        /// </summary>
+        /// <returns>Поток, Неопределено - поток ошибок не перенаправлен</returns>
+        [ContextMethod("ПолучитьПотокОшибок", "GetError")]
+        public IValue GetError()
+        {
+            return ConsoleWriterRouter.GetErrorSource() ?? BslUndefinedValue.Instance;
+        }
+
+        private static StreamWriter CreateWriter(IValue target)
+        {
+            if (target.SystemType == BasicTypes.Undefined)
+                return null;
+
             if (!(target.AsObject() is IStreamWrapper stream))
                 throw RuntimeException.InvalidArgumentType(nameof(target));
-            
-            var writer = new StreamWriter(stream.GetUnderlyingStream());
-            Console.SetError(writer);
+
+            return new StreamWriter(stream.GetUnderlyingStream(), Console.OutputEncoding)
+            {
+                AutoFlush = true,
+            };
         }
 
         public const string ConsoleCancelKeyEvent = "CancelKeyPressed";
