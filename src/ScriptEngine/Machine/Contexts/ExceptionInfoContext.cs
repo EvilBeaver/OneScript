@@ -119,13 +119,13 @@ namespace ScriptEngine.Machine.Contexts
         /// </summary>
         /// <returns></returns>
         [ContextMethod("ПолучитьСтекВызовов", "GetStackTrace")]
-        public IValue GetStackTrace()
+        public StackTraceCollectionContext GetStackTrace()
         {
             if (ActualException().RuntimeSpecificInfo is IList<ExecutionFrameInfo> frames)
             {
                 return new StackTraceCollectionContext(frames);
             }
-            return ValueFactory.Create();
+            return new StackTraceCollectionContext([]);
         }
 
         /// <summary>
